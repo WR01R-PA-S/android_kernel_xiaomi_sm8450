@@ -8,6 +8,7 @@ KP_ROOT="$(realpath ../..)"
 TC_DIR="$KP_ROOT/prebuilts-master/clang/host/linux-x86/clang-r510928"
 PREBUILTS_DIR="$KP_ROOT/prebuilts/kernel-build-tools/linux-x86"
 BRANCH="$(git branch --show-current)"
+BRANCH="${BRANCH:-Setsuna}"
 MODULES_REPO="sm8450-modules"
 DT_REPO="sm8450-devicetrees"
 
