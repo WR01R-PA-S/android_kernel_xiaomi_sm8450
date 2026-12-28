@@ -1357,7 +1357,8 @@ static int battery_psy_get_prop(struct power_supply *psy,
 		pval->intval = bcdev->curr_thermal_level;
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX:
-		pval->intval = bcdev->num_thermal_levels;
+		pval->intval = bcdev->num_thermal_levels > 0 ?
+				bcdev->num_thermal_levels - 1 : 0;
 		break;
 	case POWER_SUPPLY_PROP_STATUS:
 		pval->intval = pst->prop[prop_id];
