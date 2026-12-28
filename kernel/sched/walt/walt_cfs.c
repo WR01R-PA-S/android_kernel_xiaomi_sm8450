@@ -707,10 +707,11 @@ walt_pd_compute_energy(struct task_struct *p, int dst_cpu, struct perf_domain *p
 	for_each_cpu_and(cpu, pd_mask, cpu_online_mask) {
 		sum_util += cpu_util_next_walt(cpu, p, dst_cpu);
 		cpu_util = cpu_util_next_walt_prs(cpu, p, dst_cpu, prev_dst_same_cluster, prs);
+		cpu_util = scale_demand(cpu_util);
+		cpu_util = uclamp_rq_util_with(cpu_rq(cpu), cpu_util,
+					       cpu == dst_cpu ? p : NULL);
 		max_util = max(max_util, cpu_util);
 	}
-
-	max_util = scale_demand(max_util);
 
 	if (output)
 		output->cluster_first_cpu[x] = cpumask_first(pd_mask);

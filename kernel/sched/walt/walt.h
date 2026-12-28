@@ -541,7 +541,7 @@ static inline enum sched_boost_policy task_boost_policy(struct task_struct *p)
 
 static inline bool walt_uclamp_boosted(struct task_struct *p)
 {
-	return ((uclamp_eff_value(p, UCLAMP_MIN) > 0) &&
+	return ((uclamp_eff_value(p, UCLAMP_MIN) > min_max_possible_capacity) &&
 			(task_util(p) > sysctl_sched_min_task_util_for_uclamp));
 }
 
