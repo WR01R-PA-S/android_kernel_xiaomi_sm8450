@@ -1308,6 +1308,79 @@ static int battery_psy_set_charge_current(struct battery_chg_dev *bcdev,
 	return rc;
 }
 
+#ifndef CONFIG_MI_CHARGER_M81
+static bool battery_chg_is_bypass_active(struct battery_chg_dev *bcdev)
+{
+	struct psy_state *xm_pst = &bcdev->psy_list[PSY_TYPE_XM];
+	struct psy_state *usb_pst = &bcdev->psy_list[PSY_TYPE_USB];
+	struct psy_state *wls_pst = &bcdev->psy_list[PSY_TYPE_WLS];
+	int rc;
+
+	rc = read_property_id(bcdev, xm_pst, XM_PROP_SMART_CHG);
+	if (rc < 0 || !(xm_pst->prop[XM_PROP_SMART_CHG] & BIT(1)))
+		return false;
+
+	if (!read_property_id(bcdev, usb_pst, USB_ONLINE) &&
+	    usb_pst->prop[USB_ONLINE])
+		return true;
+
+	if (!bcdev->wls_not_supported &&
+	    !read_property_id(bcdev, wls_pst, WLS_ONLINE) &&
+	    wls_pst->prop[WLS_ONLINE])
+		return true;
+
+	return false;
+}
+
+static ssize_t charging_state_show(struct device *dev,
+				   struct device_attribute *attr, char *buf)
+{
+	struct power_supply *psy = to_power_supply(dev);
+	struct battery_chg_dev *bcdev = power_supply_get_drvdata(psy);
+	/*
+	 * Matches android.hardware.health.BatteryChargingState:
+	 * 1 = NORMAL, 4 = LONG_LIFE (triggers Battery Defender shield UI).
+	 */
+	int state = battery_chg_is_bypass_active(bcdev) ? 4 : 1;
+
+	return scnprintf(buf, PAGE_SIZE, "%d\n", state);
+}
+static DEVICE_ATTR_RO(charging_state);
+#endif
+
+static ssize_t state_of_health_show(struct device *dev,
+				    struct device_attribute *attr, char *buf)
+{
+	struct power_supply *psy = to_power_supply(dev);
+	struct battery_chg_dev *bcdev = power_supply_get_drvdata(psy);
+	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_BATTERY];
+	int rc;
+
+	rc = read_property_id(bcdev, pst, BATT_SOH);
+	if (rc < 0)
+		return rc;
+
+	return scnprintf(buf, PAGE_SIZE, "%d\n", pst->prop[BATT_SOH]);
+}
+static DEVICE_ATTR_RO(state_of_health);
+
+static struct attribute *battery_psy_attrs[] = {
+#ifndef CONFIG_MI_CHARGER_M81
+	&dev_attr_charging_state.attr,
+#endif
+	&dev_attr_state_of_health.attr,
+	NULL,
+};
+
+static const struct attribute_group battery_psy_attr_group = {
+	.attrs = battery_psy_attrs,
+};
+
+static const struct attribute_group *battery_psy_attr_groups[] = {
+	&battery_psy_attr_group,
+	NULL,
+};
+
 static int battery_psy_get_prop(struct power_supply *psy,
 		enum power_supply_property prop,
 		union power_supply_propval *pval)
@@ -1366,6 +1439,11 @@ static int battery_psy_get_prop(struct power_supply *psy,
 		if (pval->intval == POWER_SUPPLY_STATUS_CHARGING &&
 			bcdev->report_power_absent)
 			pval->intval = POWER_SUPPLY_STATUS_DISCHARGING;
+#ifndef CONFIG_MI_CHARGER_M81
+		else if (pval->intval == POWER_SUPPLY_STATUS_CHARGING &&
+			battery_chg_is_bypass_active(bcdev))
+			pval->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
+#endif
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_COUNTER:
 		pval->intval = pst->prop[prop_id] * 1000;
@@ -1530,10 +1608,12 @@ static int battery_chg_init_psy(struct battery_chg_dev *bcdev)
 
 	psy_cfg.drv_data = bcdev;
 	psy_cfg.of_node = bcdev->dev->of_node;
+	psy_cfg.attr_grp = battery_psy_attr_groups;
 
 	bcdev->psy_list[PSY_TYPE_BATTERY].psy =
 		devm_power_supply_register(bcdev->dev, &batt_psy_desc,
 						&psy_cfg);
+	psy_cfg.attr_grp = NULL;
 	if (IS_ERR(bcdev->psy_list[PSY_TYPE_BATTERY].psy)) {
 		rc = PTR_ERR(bcdev->psy_list[PSY_TYPE_BATTERY].psy);
 		bcdev->psy_list[PSY_TYPE_BATTERY].psy = NULL;
@@ -1923,6 +2003,13 @@ static CLASS_ATTR_RO(usb_real_type);
 static ssize_t restrict_cur_store(struct class *c, struct class_attribute *attr,
 				const char *buf, size_t count)
 {
+#ifndef CONFIG_MI_CHARGER_M81
+	/*
+	 * Xiaomi ADSP treats BATT_CHG_CTRL_LIM as a thermal level index
+	 * rather than a current in uA and does not bounds-check it.
+	 */
+	return -EOPNOTSUPP;
+#else
 	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
 						battery_class);
 	int rc;
@@ -1942,6 +2029,7 @@ static ssize_t restrict_cur_store(struct class *c, struct class_attribute *attr,
 	}
 
 	return count;
+#endif
 }
 
 static ssize_t restrict_cur_show(struct class *c, struct class_attribute *attr,
@@ -1957,6 +2045,10 @@ static CLASS_ATTR_RW(restrict_cur);
 static ssize_t restrict_chg_store(struct class *c, struct class_attribute *attr,
 				const char *buf, size_t count)
 {
+#ifndef CONFIG_MI_CHARGER_M81
+	/* Same as restrict_cur: BATT_CHG_CTRL_LIM is a thermal level index. */
+	return -EOPNOTSUPP;
+#else
 	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
 						battery_class);
 	int rc;
@@ -1972,6 +2064,7 @@ static ssize_t restrict_chg_store(struct class *c, struct class_attribute *attr,
 		return rc;
 
 	return count;
+#endif
 }
 
 static ssize_t restrict_chg_show(struct class *c, struct class_attribute *attr,
@@ -1983,6 +2076,57 @@ static ssize_t restrict_chg_show(struct class *c, struct class_attribute *attr,
 	return scnprintf(buf, PAGE_SIZE, "%d\n", bcdev->restrict_chg_en);
 }
 static CLASS_ATTR_RW(restrict_chg);
+
+#ifndef CONFIG_MI_CHARGER_M81
+static ssize_t charging_enabled_store(struct class *c,
+				      struct class_attribute *attr,
+				      const char *buf, size_t count)
+{
+	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
+						battery_class);
+	int rc;
+	bool val;
+
+	if (kstrtobool(buf, &val))
+		return -EINVAL;
+
+	/*
+	 * Use Xiaomi ADSP smart charging navigation mode: bit 1 selects the
+	 * mode, bit 0 enables it, and bits 23:16 hold the SoC threshold
+	 * (0 = stop immediately). While active, ADSP votes battery FCC to 0
+	 * while keeping USB online so the NVDC buck powers the device.
+	 */
+	rc = write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_XM],
+				XM_PROP_SMART_CHG, val ? 0x2 : 0x3);
+	if (rc < 0)
+		return rc;
+
+	if (bcdev->psy_list[PSY_TYPE_BATTERY].psy)
+		power_supply_changed(bcdev->psy_list[PSY_TYPE_BATTERY].psy);
+
+	return count;
+}
+
+static ssize_t charging_enabled_show(struct class *c,
+				     struct class_attribute *attr, char *buf)
+{
+	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
+						battery_class);
+	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_XM];
+	int rc;
+	bool val;
+
+	/* Status bitmask: bit 1 = navigation mode active */
+	rc = read_property_id(bcdev, pst, XM_PROP_SMART_CHG);
+	if (rc < 0)
+		return rc;
+
+	val = !(pst->prop[XM_PROP_SMART_CHG] & BIT(1));
+
+	return scnprintf(buf, PAGE_SIZE, "%d\n", val);
+}
+static CLASS_ATTR_RW(charging_enabled);
+#endif
 
 static ssize_t fake_soc_store(struct class *c, struct class_attribute *attr,
 				const char *buf, size_t count)
@@ -2200,6 +2344,9 @@ static struct attribute *battery_class_attrs[] = {
 	&class_attr_ship_mode_en.attr,
 	&class_attr_restrict_chg.attr,
 	&class_attr_restrict_cur.attr,
+#ifndef CONFIG_MI_CHARGER_M81
+	&class_attr_charging_enabled.attr,
+#endif
 	&class_attr_usb_real_type.attr,
 	&class_attr_usb_typec_compliant.attr,
 	NULL,
