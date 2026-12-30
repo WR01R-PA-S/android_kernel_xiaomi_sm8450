@@ -723,8 +723,8 @@ static void battery_chg_update_usb_type_work(struct work_struct *work)
 		usb_offline = !read_property_id(bcdev, pst, USB_ONLINE) &&
 			      !pst->prop[USB_ONLINE];
 		wls_offline = bcdev->wls_not_supported ||
-			      (!read_property_id(bcdev, wls_pst, WLS_ONLINE) &&
-			       !wls_pst->prop[WLS_ONLINE]);
+			      read_property_id(bcdev, wls_pst, WLS_ONLINE) < 0 ||
+			      !wls_pst->prop[WLS_ONLINE];
 
 		if (usb_offline && wls_offline) {
 			rc = write_property_id(bcdev,
@@ -2117,7 +2117,7 @@ static ssize_t charging_enabled_store(struct class *c,
 	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
 						battery_class);
 	int rc;
-	bool val;
+	bool val, prev_bypass, new_bypass;
 
 	if (kstrtobool(buf, &val))
 		return -EINVAL;
@@ -2133,12 +2133,16 @@ static ssize_t charging_enabled_store(struct class *c,
 	if (rc < 0)
 		return rc;
 
+	new_bypass = !val;
 	down_read(&bcdev->state_sem);
+	prev_bypass = READ_ONCE(bcdev->bypass_en);
 	if (atomic_read(&bcdev->state) == PMIC_GLINK_STATE_UP)
-		WRITE_ONCE(bcdev->bypass_en, !val);
+		WRITE_ONCE(bcdev->bypass_en, new_bypass);
+	else
+		new_bypass = prev_bypass;
 	up_read(&bcdev->state_sem);
 
-	if (bcdev->psy_list[PSY_TYPE_BATTERY].psy)
+	if (new_bypass != prev_bypass && bcdev->psy_list[PSY_TYPE_BATTERY].psy)
 		power_supply_changed(bcdev->psy_list[PSY_TYPE_BATTERY].psy);
 
 	return count;

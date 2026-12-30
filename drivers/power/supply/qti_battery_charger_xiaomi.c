@@ -1399,13 +1399,18 @@ static ssize_t smart_chg_store(struct class *c,
 	if ((val & 0xfffe) == BIT(1)) {
 		bool nav_en = !!(val & BIT(0));
 		u8 soc_limit = ((u32)val >> 16) & 0xff;
+		bool prev_bypass, new_bypass = nav_en && !soc_limit;
 
 		down_read(&bcdev->state_sem);
+		prev_bypass = READ_ONCE(bcdev->bypass_en);
 		if (atomic_read(&bcdev->state) == PMIC_GLINK_STATE_UP)
-			WRITE_ONCE(bcdev->bypass_en, nav_en && !soc_limit);
+			WRITE_ONCE(bcdev->bypass_en, new_bypass);
+		else
+			new_bypass = prev_bypass;
 		up_read(&bcdev->state_sem);
 
-		if (bcdev->psy_list[PSY_TYPE_BATTERY].psy)
+		if (new_bypass != prev_bypass &&
+		    bcdev->psy_list[PSY_TYPE_BATTERY].psy)
 			power_supply_changed(
 				bcdev->psy_list[PSY_TYPE_BATTERY].psy);
 	}
