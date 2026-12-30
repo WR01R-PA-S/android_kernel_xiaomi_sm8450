@@ -1391,6 +1391,25 @@ static ssize_t smart_chg_store(struct class *c,
 	if (rc < 0)
 		return rc;
 
+	/*
+	 * Keep bypass_en synchronized with manual smart_chg writes:
+	 * navigation mode uses bit 1 as the sole mode bit, bit 0 as enable,
+	 * and bits 23:16 as the SoC threshold (0 = immediate bypass).
+	 */
+	if ((val & 0xfffe) == BIT(1)) {
+		bool nav_en = !!(val & BIT(0));
+		u8 soc_limit = ((u32)val >> 16) & 0xff;
+
+		down_read(&bcdev->state_sem);
+		if (atomic_read(&bcdev->state) == PMIC_GLINK_STATE_UP)
+			WRITE_ONCE(bcdev->bypass_en, nav_en && !soc_limit);
+		up_read(&bcdev->state_sem);
+
+		if (bcdev->psy_list[PSY_TYPE_BATTERY].psy)
+			power_supply_changed(
+				bcdev->psy_list[PSY_TYPE_BATTERY].psy);
+	}
+
 	return count;
 }
 

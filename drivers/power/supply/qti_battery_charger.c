@@ -338,6 +338,10 @@ static void battery_chg_state_cb(void *priv, enum pmic_glink_state state)
 		return;
 	}
 	atomic_set(&bcdev->state, state);
+#ifndef CONFIG_MI_CHARGER_M81
+	if (state == PMIC_GLINK_STATE_DOWN)
+		WRITE_ONCE(bcdev->bypass_en, false);
+#endif
 	up_write(&bcdev->state_sem);
 
 	if (state == PMIC_GLINK_STATE_UP)
@@ -704,6 +708,37 @@ static void battery_chg_update_usb_type_work(struct work_struct *work)
 		pr_err("Failed to read USB_ADAP_TYPE rc=%d\n", rc);
 		return;
 	}
+
+#ifndef CONFIG_MI_CHARGER_M81
+	/*
+	 * ADSP does not clear XM_PROP_SMART_CHG navigation mode on USB detach.
+	 * Auto-clear bypass once no charger is online so subsequent plug-ins
+	 * cannot remain stuck at 0 mA if userspace fails to reset it.
+	 */
+	if (READ_ONCE(bcdev->bypass_en) &&
+	    pst->prop[USB_ADAP_TYPE] == POWER_SUPPLY_USB_TYPE_UNKNOWN) {
+		struct psy_state *wls_pst = &bcdev->psy_list[PSY_TYPE_WLS];
+		bool usb_offline, wls_offline;
+
+		usb_offline = !read_property_id(bcdev, pst, USB_ONLINE) &&
+			      !pst->prop[USB_ONLINE];
+		wls_offline = bcdev->wls_not_supported ||
+			      (!read_property_id(bcdev, wls_pst, WLS_ONLINE) &&
+			       !wls_pst->prop[WLS_ONLINE]);
+
+		if (usb_offline && wls_offline) {
+			rc = write_property_id(bcdev,
+					       &bcdev->psy_list[PSY_TYPE_XM],
+					       XM_PROP_SMART_CHG, 0x2);
+			if (!rc) {
+				WRITE_ONCE(bcdev->bypass_en, false);
+				if (bcdev->psy_list[PSY_TYPE_BATTERY].psy)
+					power_supply_changed(
+						bcdev->psy_list[PSY_TYPE_BATTERY].psy);
+			}
+		}
+	}
+#endif
 
 	/* Reset usb_icl_ua whenever USB adapter type changes */
 	if (pst->prop[USB_ADAP_TYPE] != POWER_SUPPLY_USB_TYPE_SDP &&
@@ -1311,13 +1346,10 @@ static int battery_psy_set_charge_current(struct battery_chg_dev *bcdev,
 #ifndef CONFIG_MI_CHARGER_M81
 static bool battery_chg_is_bypass_active(struct battery_chg_dev *bcdev)
 {
-	struct psy_state *xm_pst = &bcdev->psy_list[PSY_TYPE_XM];
 	struct psy_state *usb_pst = &bcdev->psy_list[PSY_TYPE_USB];
 	struct psy_state *wls_pst = &bcdev->psy_list[PSY_TYPE_WLS];
-	int rc;
 
-	rc = read_property_id(bcdev, xm_pst, XM_PROP_SMART_CHG);
-	if (rc < 0 || !(xm_pst->prop[XM_PROP_SMART_CHG] & BIT(1)))
+	if (!READ_ONCE(bcdev->bypass_en))
 		return false;
 
 	if (!read_property_id(bcdev, usb_pst, USB_ONLINE) &&
@@ -2100,6 +2132,11 @@ static ssize_t charging_enabled_store(struct class *c,
 				XM_PROP_SMART_CHG, val ? 0x2 : 0x3);
 	if (rc < 0)
 		return rc;
+
+	down_read(&bcdev->state_sem);
+	if (atomic_read(&bcdev->state) == PMIC_GLINK_STATE_UP)
+		WRITE_ONCE(bcdev->bypass_en, !val);
+	up_read(&bcdev->state_sem);
 
 	if (bcdev->psy_list[PSY_TYPE_BATTERY].psy)
 		power_supply_changed(bcdev->psy_list[PSY_TYPE_BATTERY].psy);

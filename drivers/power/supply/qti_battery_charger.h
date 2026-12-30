@@ -643,5 +643,6 @@ struct battery_chg_dev {
 #ifndef CONFIG_MI_CHARGER_M81
 	int thermal_board_temp;
 	struct notifier_block chg_nb;
+	bool bypass_en;
 #endif /* !#ifndef CONFIG_MI_CHARGER_M81 */
 };
