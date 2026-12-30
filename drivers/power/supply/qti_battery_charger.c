@@ -746,12 +746,13 @@ static void battery_chg_update_usb_type_work(struct work_struct *work)
 		bcdev->usb_icl_ua = 0;
 
 	pr_debug("usb_adap_type: %u\n", pst->prop[USB_ADAP_TYPE]);
-	switch (pst->prop[USB_ADAP_TYPE]) {
-	if (bcdev->report_power_absent == 1
-		&& pst->prop[USB_ADAP_TYPE] != POWER_SUPPLY_USB_TYPE_UNKNOWN) {
+	if (bcdev->report_power_absent == 1 &&
+	    pst->prop[USB_ADAP_TYPE] != POWER_SUPPLY_USB_TYPE_UNKNOWN) {
 		usb_psy_desc.type = POWER_SUPPLY_TYPE_UNKNOWN;
-		break;
+		goto update_uusb;
 	}
+
+	switch (pst->prop[USB_ADAP_TYPE]) {
 	case POWER_SUPPLY_USB_TYPE_SDP:
 		usb_psy_desc.type = POWER_SUPPLY_TYPE_USB;
 		break;
@@ -781,6 +782,7 @@ static void battery_chg_update_usb_type_work(struct work_struct *work)
 		break;
 	}
 
+update_uusb:
 	battery_chg_update_uusb_type(bcdev, pst->prop[USB_ADAP_TYPE]);
 }
 
@@ -1621,9 +1623,10 @@ static int power_supply_read_temp(struct thermal_zone_device *tzd,
 	}
 
 	*temp = batt_temp * 100;
-	if( batt_temp!= last_temp) {
+	if (batt_temp != last_temp) {
 		last_temp = batt_temp;
-		pr_err("batt_thermal temp:%d ,delta:%ld rc=%d\n",batt_temp,delta, rc);
+		pr_debug("batt_thermal temp:%d, delta:%lld rc=%d\n",
+			 batt_temp, (long long)delta, rc);
 	}
 	return 0;
 }
@@ -2633,8 +2636,8 @@ static void xm_batt_update_work(struct work_struct *work)
 	if (state)
 		interval = BATT_UPDATE_PERIOD_20S;
 
-	pr_err("batt_update_work: batt_temp:%d blank_state:%d\n",
-		pst->prop[XM_PROP_THERMAL_TEMP] * 100, state);
+	pr_debug("batt_update_work: batt_temp:%d blank_state:%d\n",
+		 pst->prop[XM_PROP_THERMAL_TEMP] * 100, state);
 	schedule_delayed_work(&bcdev->batt_update_work, interval * HZ);
 }
 #endif
@@ -2755,7 +2758,6 @@ static void qti_battery_register_panel_notifier_work(struct work_struct *work)
 		cookie = panel_event_notifier_register(PANEL_EVENT_NOTIFICATION_PRIMARY,
 				PANEL_EVENT_NOTIFIER_CLIENT_CHARGE, active_panel,
 				screen_state_for_charge_callback, (void *)pvt_data);
-		pr_err("ERROR: cookie:%s", cookie);
 		if (IS_ERR(cookie))
 			printk(KERN_ERR "%s:Failed to register for panel events\n", __func__);
 		else
@@ -2814,7 +2816,6 @@ static void qti_battery_register_panel_sec_notifier_work(struct work_struct *wor
 		cookie1 = panel_event_notifier_register(PANEL_EVENT_NOTIFICATION_SECONDARY,
 				PANEL_EVENT_NOTIFIER_CLIENT_CHARGE_SECOND, active_panel_sec,
 				screen_state_for_charge_callback, (void *)pvt_data);
-		pr_err("ERROR: cookie1:%s", cookie1);
 		if (IS_ERR(cookie1))
 			printk(KERN_ERR "%s:Failed to register for second panel events\n", __func__);
 		else
@@ -3000,10 +3001,6 @@ static int battery_chg_probe(struct platform_device *pdev)
 		dev_err(dev, "Failed to parse dt rc=%d\n", rc);
 		goto error;
 	}
-
-	rc = battery_chg_register_panel_notifier(bcdev);
-	if (rc < 0)
-		goto error;
 
 	bcdev->restrict_fcc_ua = DEFAULT_RESTRICT_FCC_UA;
 	platform_set_drvdata(pdev, bcdev);
