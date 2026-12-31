@@ -9,7 +9,6 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
  */
-#define DEBUG
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 //#define GOODIX_DRM_INTERFACE_WA
@@ -36,6 +35,7 @@
 #include <linux/regulator/consumer.h>
 #include <linux/of_gpio.h>
 #include <linux/timer.h>
+#include <linux/jiffies.h>
 #include <linux/notifier.h>
 #include <linux/fb.h>
 #include <linux/pm_qos.h>
@@ -64,8 +64,12 @@ static void *cookie = NULL;
 #define VER_MINOR   2
 #define PATCH_LEVEL 1
 
-#define WAKELOCK_HOLD_TIME			2000 /* in ms */
-#define FP_UNLOCK_REJECTION_TIMEOUT (WAKELOCK_HOLD_TIME - 500)
+#define WAKELOCK_HOLD_TIME			500 /* in ms */
+#define FP_UNLOCK_REJECTION_TIMEOUT 1500
+#define GF_IRQ_STORM_WINDOW_MS		150
+#define GF_IRQ_STORM_THRESHOLD		40
+#define GF_IRQ_STORM_RESET_WINDOW_MS	30000
+#define GF_IRQ_STORM_MAX_RESETS		3
 
 #define GF_SPIDEV_NAME				"goodix,fingerprint"
 /* device name after register in character */
@@ -654,11 +658,45 @@ static long gf_compat_ioctl(struct file *filp, unsigned int cmd,
 static irqreturn_t gf_irq(int irq, void *handle)
 {
 	struct gf_dev *gf_dev = &gf;
+	static unsigned long last_irq_jiffies;
+	static unsigned long reset_window_jiffies;
+	static unsigned int storm_count;
+	static unsigned int reset_count;
+	unsigned long now = jiffies;
 #if defined(GF_NETLINK_ENABLE)
 	char temp[4] = { 0x0 };
 	//uint32_t key_input = 0;
 	temp[0] = GF_NET_EVENT_IRQ;
 	pr_debug("%s enter\n", __func__);
+
+	if (last_irq_jiffies &&
+	    time_before(now, last_irq_jiffies + msecs_to_jiffies(GF_IRQ_STORM_WINDOW_MS))) {
+		storm_count++;
+	} else {
+		storm_count = 0;
+	}
+	last_irq_jiffies = now;
+
+	if (storm_count >= GF_IRQ_STORM_THRESHOLD) {
+		storm_count = 0;
+		if (!reset_window_jiffies ||
+		    time_after(now, reset_window_jiffies +
+			       msecs_to_jiffies(GF_IRQ_STORM_RESET_WINDOW_MS))) {
+			reset_window_jiffies = now;
+			reset_count = 0;
+		}
+		if (reset_count < GF_IRQ_STORM_MAX_RESETS) {
+			reset_count++;
+			pr_warn_ratelimited("goodix_3626: IRQ storm detected (%u/%u), resetting sensor\n",
+					    reset_count, GF_IRQ_STORM_MAX_RESETS);
+			gf_hw_reset(gf_dev, 3);
+			return IRQ_HANDLED;
+		}
+		pr_warn_ratelimited("goodix_3626: persistent IRQ storm, suppressing wakelock\n");
+		if (gf_dev->fb_black)
+			return IRQ_HANDLED;
+	}
+
 	if (fp_wakelock != NULL)
 		__pm_wakeup_event(fp_wakelock, WAKELOCK_HOLD_TIME);
 	sendnlmsg(temp);
