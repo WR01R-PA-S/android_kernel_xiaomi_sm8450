@@ -2236,6 +2236,8 @@ void goodix_drm_state_change_callback(enum panel_event_notifier_tag tag,
 			flush_workqueue(core_data->event_wq);
 			queue_work(core_data->event_wq, &core_data->resume_work);
 			break;
+		case DRM_PANEL_EVENT_FPS_CHANGE:
+			break;
 		default:
 			ts_err("%s: notification not serviced :%d", __func__, event->notif_type);
 			break;
