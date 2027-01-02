@@ -1717,6 +1717,16 @@ static void battery_chg_subsys_up_work(struct work_struct *work)
 				bcdev->last_fcc_ua, rc);
 	}
 
+	if (bcdev->curr_thermal_level > 0 &&
+	    bcdev->curr_thermal_level < bcdev->num_thermal_levels) {
+		rc = write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_BATTERY],
+				       BATT_CHG_CTRL_LIM,
+				       bcdev->curr_thermal_level);
+		if (rc < 0)
+			pr_err("Failed to restore thermal level (%u), rc=%d\n",
+			       bcdev->curr_thermal_level, rc);
+	}
+
 	if (bcdev->usb_icl_ua) {
 		rc = usb_psy_set_icl(bcdev, USB_INPUT_CURR_LIMIT,
 				bcdev->usb_icl_ua);
