@@ -409,14 +409,18 @@ static ssize_t wls_debug_store(struct class *c,
 	struct chg_debug_msg req_msg = { { 0 } };
 	int rc;
 
+	size_t len;
+
 	req_msg.property_id = XM_PROP_CHG_DEBUG;
 	req_msg.type = CHG_WLS_DEBUG;
 	req_msg.hdr.owner = MSG_OWNER_BC;
 	req_msg.hdr.type = MSG_TYPE_REQ_RESP;
 	req_msg.hdr.opcode = pst->opcode_set;
-	
+
 	memset(req_msg.data, '\0', sizeof(req_msg.data));
-	strncpy(req_msg.data, buf, count);
+	len = min_t(size_t, count, sizeof(req_msg.data) - 1);
+	memcpy(req_msg.data, buf, len);
+	req_msg.data[len] = '\0';
 
 	rc = battery_chg_write(bcdev, &req_msg, sizeof(req_msg));
 	if (rc < 0)
@@ -443,7 +447,9 @@ static ssize_t wls_debug_show(struct class *c,
 	if (rc < 0)
 		return rc;
 
-	return scnprintf(buf, PAGE_SIZE, "%s", bcdev->wls_debug_data);
+	return scnprintf(buf, PAGE_SIZE, "%.*s",
+			 (int)sizeof(bcdev->wls_debug_data),
+			 bcdev->wls_debug_data);
 }
 static CLASS_ATTR_RW(wls_debug);
 
@@ -575,8 +581,15 @@ static ssize_t verify_digest_store(struct class *c,
 		rc = write_verify_digest_prop_id(bcdev, &bcdev->psy_list[PSY_TYPE_XM],
 				XM_PROP_VERIFY_DIGEST, random_2s);
 	} else {
+		size_t len;
+
+		if (!count)
+			return -EINVAL;
 		memset(kbuf_1s, 0, sizeof(kbuf_1s));
-		strncpy(kbuf_1s, buf, count - 1);
+		len = min_t(size_t, count, 2 * BATTERY_DIGEST_LEN);
+		memcpy(kbuf_1s, buf, len);
+		if (len && kbuf_1s[len - 1] == '\n')
+			kbuf_1s[len - 1] = '\0';
 		StringToHex(kbuf_1s, random_1s, &i);
 		rc = write_verify_digest_prop_id(bcdev, &bcdev->psy_list[PSY_TYPE_XM],
 				XM_PROP_VERIFY_DIGEST, random_1s);
@@ -1511,13 +1524,16 @@ static ssize_t request_vdm_cmd_store(struct class *c,
 	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
 						battery_class);
 	int cmd, ret;
-	unsigned char buffer[64];
-	unsigned char data[32];
-	int ccount;
+	unsigned char buffer[64] = {0};
+	unsigned char data[32] = {0};
+	int ccount = 0;
 
-	ret = sscanf(buf, "%d,%s\n", &cmd, buffer);
+	ret = sscanf(buf, "%d,%63s", &cmd, buffer);
+	if (ret < 1)
+		return -EINVAL;
 
-	StringToHex(buffer, data, &ccount);
+	if (ret == 2)
+		StringToHex(buffer, data, &ccount);
 	usbpd_request_vdm_cmd(bcdev, cmd, (unsigned int *)data);
 	return count;
 }
@@ -2277,11 +2293,17 @@ static ssize_t typec_mode_show(struct class *c,
 	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_XM];
 	int rc;
 
+	u32 mode;
+
 	rc = read_property_id(bcdev, pst, XM_PROP_TYPEC_MODE);
 	if (rc < 0)
 		return rc;
 
-	return scnprintf(buf, PAGE_SIZE, "%s\n", power_supply_usbc_text[pst->prop[XM_PROP_TYPEC_MODE]]);
+	mode = pst->prop[XM_PROP_TYPEC_MODE];
+	if (mode >= ARRAY_SIZE(power_supply_usbc_text))
+		return scnprintf(buf, PAGE_SIZE, "Unknown\n");
+
+	return scnprintf(buf, PAGE_SIZE, "%s\n", power_supply_usbc_text[mode]);
 }
 static CLASS_ATTR_RO(typec_mode);
 
@@ -3308,7 +3330,9 @@ static ssize_t batt_sn_show(struct class *c, struct class_attribute *attr,
 	if (rc < 0)
 		return rc;
 
-	return scnprintf(buf, PAGE_SIZE, "%s", bcdev->batt_sn_data);
+	return scnprintf(buf, PAGE_SIZE, "%.*s",
+			 (int)sizeof(bcdev->batt_sn_data),
+			 bcdev->batt_sn_data);
 }
 static CLASS_ATTR_RO(batt_sn);
 
