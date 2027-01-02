@@ -304,7 +304,12 @@ static long xiaomi_touch_dev_ioctl(struct file *file, unsigned int cmd,
 		touch_data->thp_cmd_size = 3;
 	}
 
-	BUG_ON(touch_pdata->param_tail >= PARAM_BUF_NUM);
+	if (WARN_ON_ONCE(touch_pdata->param_tail < 0 ||
+			 touch_pdata->param_tail >= PARAM_BUF_NUM)) {
+		spin_unlock(&touch_pdata->param_lock);
+		mutex_unlock(&dev->mutex);
+		return -EFAULT;
+	}
 	touch_pdata->touch_cmd_data[touch_pdata->param_tail]->thp_cmd_size =
 		touch_data->thp_cmd_size;
 	memcpy(touch_pdata->touch_cmd_data[touch_pdata->param_tail]->param_buf,
@@ -429,10 +434,12 @@ int xiaomitouch_register_modedata(int touchId,
 	int ret = 0;
 	struct xiaomi_touch_interface *touch_data = NULL;
 
-	if (!touch_pdata)
-		ret = -ENOMEM;
+	if (!touch_pdata || !data)
+		return -ENOMEM;
 
-	BUG_ON(touchId > 2);
+	if (WARN_ON_ONCE(touchId < 0 ||
+			 touchId >= ARRAY_SIZE(touch_pdata->touch_data)))
+		return -EINVAL;
 
 	touch_data = touch_pdata->touch_data[touchId];
 	pr_info("%s\n", __func__);
@@ -870,7 +877,12 @@ static ssize_t thp_cmd_status_show(struct device *dev,
 		return -EINVAL;
 	}
 	spin_lock(&touch_pdata->param_lock);
-	BUG_ON(touch_pdata->param_head >= PARAM_BUF_NUM);
+	if (WARN_ON_ONCE(touch_pdata->param_head < 0 ||
+			 touch_pdata->param_head >= PARAM_BUF_NUM)) {
+		spin_unlock(&touch_pdata->param_lock);
+		mutex_unlock(&dev->mutex);
+		return -EFAULT;
+	}
 	memcpy(buf, touch_pdata->touch_cmd_data[touch_pdata->param_head],
 	       touch_pdata->touch_cmd_data[touch_pdata->param_head]
 			       ->thp_cmd_size *
@@ -942,7 +954,11 @@ static ssize_t thp_cmd_status_store(struct device *dev,
 		if ((touch_pdata->param_head != touch_pdata->param_tail) ||
 		    (touch_pdata->param_flag != 1)) {
 			spin_lock(&touch_pdata->param_lock);
-			BUG_ON(touch_pdata->param_tail >= PARAM_BUF_NUM);
+			if (WARN_ON_ONCE(touch_pdata->param_tail < 0 ||
+					 touch_pdata->param_tail >= PARAM_BUF_NUM)) {
+				spin_unlock(&touch_pdata->param_lock);
+				return -EFAULT;
+			}
 			touch_pdata->touch_cmd_data[touch_pdata->param_tail]
 				->thp_cmd_size = touch_data->thp_cmd_size;
 			memcpy(touch_pdata
@@ -1132,7 +1148,12 @@ void thp_send_cmd_to_hal(int cmd, int value)
 	}
 	spin_lock(&touch_pdata->param_lock);
 
-	BUG_ON(touch_pdata->param_tail >= PARAM_BUF_NUM);
+	if (WARN_ON_ONCE(touch_pdata->param_tail < 0 ||
+			 touch_pdata->param_tail >= PARAM_BUF_NUM)) {
+		spin_unlock(&touch_pdata->param_lock);
+		mutex_unlock(&xiaomi_touch_dev.mutex);
+		return;
+	}
 
 	touch_pdata->touch_cmd_data[touch_pdata->param_tail]->thp_cmd_size =
 		touch_data->thp_cmd_size;
@@ -2089,8 +2110,10 @@ static ssize_t abnormal_event_show(struct device *dev,
 		rc = -1;
 		pr_err("[MITouch-ERR][%s:%d] %s buf is empty\n", __func__,
 		       __LINE__, __func__);
+	} else if (WARN_ON_ONCE(pdata->abnormal_event_head < 0 ||
+				pdata->abnormal_event_head >= ABNORMAL_EVENT_NUM)) {
+		rc = -EFAULT;
 	} else {
-		BUG_ON(pdata->abnormal_event_head > 10);
 		memcpy(buf,
 		       pdata->abnormal_event_buf[pdata->abnormal_event_head],
 		       ABNORMAL_EVENT_SIZE);
