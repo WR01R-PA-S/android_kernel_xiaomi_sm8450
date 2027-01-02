@@ -281,8 +281,8 @@ int get_property_id(struct psy_state *pst,
 			return i;
 
 	if (pst->psy)
-		pr_err("No property id for property %d in psy %s\n", prop,
-			pst->psy->desc->name);
+		pr_debug("No property id for property %d in psy %s\n", prop,
+			 pst->psy->desc->name);
 
 	return -ENOENT;
 }
@@ -1308,7 +1308,7 @@ static int battery_psy_set_charge_current(struct battery_chg_dev *bcdev,
 
 	pst = &bcdev->psy_list[PSY_TYPE_XM];
 
-	pr_info("set thermal-level: %d num_thermal_levels: %d \n", val, bcdev->num_thermal_levels);
+	pr_debug("set thermal-level: %d num_thermal_levels: %d\n", val, bcdev->num_thermal_levels);
 
 	if (!bcdev->num_thermal_levels)
 		return 0;
@@ -1328,8 +1328,10 @@ static int battery_psy_set_charge_current(struct battery_chg_dev *bcdev,
 
 	bcdev->curr_thermal_level = val;
 
-	pr_err("chg_type=%s tl:=%d  ffc:=%d, pd_verifed:=%d\n",get_usb_type_name(pst->prop[XM_PROP_REAL_TYPE]),
-			bcdev->curr_thermal_level, pst->prop[XM_PROP_FASTCHGMODE], pst->prop[XM_PROP_PD_VERIFED]);
+	pr_debug("chg_type=%s tl:=%d ffc:=%d, pd_verifed:=%d\n",
+		 get_usb_type_name(pst->prop[XM_PROP_REAL_TYPE]),
+		 bcdev->curr_thermal_level, pst->prop[XM_PROP_FASTCHGMODE],
+		 pst->prop[XM_PROP_PD_VERIFED]);
 
 #if 0
 	if (bcdev->thermal_fcc_step == 0)
