@@ -5450,88 +5450,99 @@ static int add_xiaomi_uevent(struct device *dev, struct kobj_uevent_env *env)
 #if defined(CONFIG_MI_WIRELESS)
 	if (!bcdev->wls_not_supported) {
 #if !defined(CONFIG_WIRELESS_REVERSE_CLOSE)
-	reverse_chg_state_show( &(bcdev->battery_class), NULL, prop_buf);
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_REVERSE_CHG_STATE=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
+	if (reverse_chg_state_show(&(bcdev->battery_class), NULL, prop_buf) > 0) {
+		snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_REVERSE_CHG_STATE=%s", prop_buf);
+		add_uevent_var(env, uevent_string);
+#if defined(CONFIG_MI_PEN_WIRELESS)
+		snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_REVERSE_PEN_CHG_STATE=%s", prop_buf);
+		add_uevent_var(env, uevent_string);
+#endif
+	}
 
 #if defined(CONFIG_MI_PEN_WIRELESS)
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_REVERSE_PEN_CHG_STATE=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
-
-	pen_hall3_show( &(bcdev->battery_class), NULL, prop_buf);
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_PEN_HALL3=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
-	pen_hall4_show( &(bcdev->battery_class), NULL, prop_buf);
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_PEN_HALL4=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
-
-	pen_soc_show( &(bcdev->battery_class), NULL, prop_buf);
-	if (!kstrtoint(prop_buf, 10, &val)) {
-		if (val != 0xff) {
-			// if(val < 100)
-			// 	val += 1;
-			snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_REVERSE_PEN_SOC=%d", val);
-			add_uevent_var(env, uevent_string);
-		}
+	if (pen_hall3_show(&(bcdev->battery_class), NULL, prop_buf) > 0) {
+		snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_PEN_HALL3=%s", prop_buf);
+		add_uevent_var(env, uevent_string);
+	}
+	if (pen_hall4_show(&(bcdev->battery_class), NULL, prop_buf) > 0) {
+		snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_PEN_HALL4=%s", prop_buf);
+		add_uevent_var(env, uevent_string);
 	}
 
-	pen_mac_show( &(bcdev->battery_class), NULL, prop_buf);
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_PEN_MAC=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
-#endif
+	if (pen_soc_show(&(bcdev->battery_class), NULL, prop_buf) > 0 &&
+	    !kstrtoint(prop_buf, 10, &val) && val != 0xff) {
+		snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_REVERSE_PEN_SOC=%d", val);
+		add_uevent_var(env, uevent_string);
+	}
 
-	reverse_chg_mode_show( &(bcdev->battery_class), NULL, prop_buf);
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_REVERSE_CHG_MODE=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
-#endif
-
-	tx_mac_show( &(bcdev->battery_class), NULL, prop_buf);
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_TX_MAC=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
-
-
-
-	rx_cep_show( &(bcdev->battery_class), NULL, prop_buf);
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_RX_CEP=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
-
-	rx_cr_show( &(bcdev->battery_class), NULL, prop_buf);
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_RX_CR=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
-
-	wls_fw_state_show( &(bcdev->battery_class), NULL, prop_buf);
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_WLS_FW_STATE=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
-
-	wls_car_adapter_show( &(bcdev->battery_class), NULL, prop_buf);
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_WLS_CAR_ADAPTER=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
-
-	tx_adapter_show( &(bcdev->battery_class), NULL, prop_buf);
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_TX_ADAPTER=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
+	if (pen_mac_show(&(bcdev->battery_class), NULL, prop_buf) > 0) {
+		snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_PEN_MAC=%s", prop_buf);
+		add_uevent_var(env, uevent_string);
 	}
 #endif
 
-	soc_decimal_show( &(bcdev->battery_class), NULL, prop_buf);
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_SOC_DECIMAL=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
+	if (reverse_chg_mode_show(&(bcdev->battery_class), NULL, prop_buf) > 0) {
+		snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_REVERSE_CHG_MODE=%s", prop_buf);
+		add_uevent_var(env, uevent_string);
+	}
+#endif
 
-	soc_decimal_rate_show( &(bcdev->battery_class), NULL, prop_buf);
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_SOC_DECIMAL_RATE=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
+	if (tx_mac_show(&(bcdev->battery_class), NULL, prop_buf) > 0) {
+		snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_TX_MAC=%s", prop_buf);
+		add_uevent_var(env, uevent_string);
+	}
 
-	shutdown_delay_show( &(bcdev->battery_class), NULL, prop_buf);
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_SHUTDOWN_DELAY=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
+	if (rx_cep_show(&(bcdev->battery_class), NULL, prop_buf) > 0) {
+		snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_RX_CEP=%s", prop_buf);
+		add_uevent_var(env, uevent_string);
+	}
 
-	quick_charge_type_show( &(bcdev->battery_class), NULL, prop_buf);
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_QUICK_CHARGE_TYPE=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
+	if (rx_cr_show(&(bcdev->battery_class), NULL, prop_buf) > 0) {
+		snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_RX_CR=%s", prop_buf);
+		add_uevent_var(env, uevent_string);
+	}
 
-	connector_temp_show( &(bcdev->battery_class), NULL, prop_buf);
-	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_CONNECTOR_TEMP=%s", prop_buf);
-	add_uevent_var(env, uevent_string);
+	if (wls_fw_state_show(&(bcdev->battery_class), NULL, prop_buf) > 0) {
+		snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_WLS_FW_STATE=%s", prop_buf);
+		add_uevent_var(env, uevent_string);
+	}
+
+	if (wls_car_adapter_show(&(bcdev->battery_class), NULL, prop_buf) > 0) {
+		snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_WLS_CAR_ADAPTER=%s", prop_buf);
+		add_uevent_var(env, uevent_string);
+	}
+
+	if (tx_adapter_show(&(bcdev->battery_class), NULL, prop_buf) > 0) {
+		snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_TX_ADAPTER=%s", prop_buf);
+		add_uevent_var(env, uevent_string);
+	}
+	}
+#endif
+
+	if (soc_decimal_show(&(bcdev->battery_class), NULL, prop_buf) > 0) {
+		snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_SOC_DECIMAL=%s", prop_buf);
+		add_uevent_var(env, uevent_string);
+	}
+
+	if (soc_decimal_rate_show(&(bcdev->battery_class), NULL, prop_buf) > 0) {
+		snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_SOC_DECIMAL_RATE=%s", prop_buf);
+		add_uevent_var(env, uevent_string);
+	}
+
+	if (shutdown_delay_show(&(bcdev->battery_class), NULL, prop_buf) > 0) {
+		snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_SHUTDOWN_DELAY=%s", prop_buf);
+		add_uevent_var(env, uevent_string);
+	}
+
+	if (quick_charge_type_show(&(bcdev->battery_class), NULL, prop_buf) > 0) {
+		snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_QUICK_CHARGE_TYPE=%s", prop_buf);
+		add_uevent_var(env, uevent_string);
+	}
+
+	if (connector_temp_show(&(bcdev->battery_class), NULL, prop_buf) > 0) {
+		snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_CONNECTOR_TEMP=%s", prop_buf);
+		add_uevent_var(env, uevent_string);
+	}
 
 	free_page((unsigned long)prop_buf);
 	return 0;
