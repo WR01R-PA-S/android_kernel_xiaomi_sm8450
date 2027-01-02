@@ -319,23 +319,25 @@ static ssize_t quick_charge_type_show(struct class *c,
 	}
 
 #if defined(CONFIG_MI_WIRELESS)
-	pst = &bcdev->psy_list[PSY_TYPE_WLS];
-	rc = read_property_id(bcdev, pst, WLS_ONLINE);
-	if (rc < 0)
-		return rc;
-	wls_present = pst->prop[USB_ONLINE];
+	if (!bcdev->wls_not_supported) {
+		pst = &bcdev->psy_list[PSY_TYPE_WLS];
+		rc = read_property_id(bcdev, pst, WLS_ONLINE);
+		if (rc < 0)
+			return rc;
+		wls_present = pst->prop[USB_ONLINE];
 
-	if(wls_present) {
-		pst = &bcdev->psy_list[PSY_TYPE_XM];
-		rc = read_property_id(bcdev, pst, XM_PROP_POWER_MAX);
-		power_max = pst->prop[XM_PROP_POWER_MAX];
+		if(wls_present) {
+			pst = &bcdev->psy_list[PSY_TYPE_XM];
+			rc = read_property_id(bcdev, pst, XM_PROP_POWER_MAX);
+			power_max = pst->prop[XM_PROP_POWER_MAX];
 
-		if(power_max >= 30)
-			result = QUICK_CHARGE_SUPER;
-		else if(power_max == 20)
-			result = QUICK_CHARGE_FLASH;
-		else
-			result = QUICK_CHARGE_NORMAL;
+			if(power_max >= 30)
+				result = QUICK_CHARGE_SUPER;
+			else if(power_max == 20)
+				result = QUICK_CHARGE_FLASH;
+			else
+				result = QUICK_CHARGE_NORMAL;
+		}
 	}
 #endif
 
@@ -5027,9 +5029,6 @@ static CLASS_ATTR_RW(thermal_board_temp);
 #endif /* !CONFIG_MI_CHARGER_M81 */
 
 static struct attribute *xiaomi_battery_class_attrs[] = {
-#ifndef CONFIG_MI_WLS_REVERSE_CHG_ONLY
-	&class_attr_wireless_type.attr,
-#endif
 	&class_attr_real_type.attr,
 	&class_attr_resistance_id.attr,
 	&class_attr_verify_digest.attr,
@@ -5149,38 +5148,6 @@ static struct attribute *xiaomi_battery_class_attrs[] = {
 	&class_attr_fg2_get_learn_power_b.attr,
 	&class_attr_fg2_get_learn_power_dev_b.attr,
 #endif
-
-#if defined(CONFIG_MI_WIRELESS)
-	&class_attr_tx_mac.attr,
-	&class_attr_pen_mac.attr,
-	&class_attr_tx_iout.attr,
-	&class_attr_tx_vout.attr,
-	&class_attr_pen_soc.attr,
-	&class_attr_pen_hall3.attr,
-	&class_attr_pen_hall4.attr,
-	&class_attr_rx_cr.attr,
-	&class_attr_rx_cep.attr,
-	&class_attr_bt_state.attr,
-#if !defined(CONFIG_WIRELESS_REVERSE_CLOSE)
-	&class_attr_reverse_chg_mode.attr,
-	&class_attr_reverse_chg_state.attr,
-#endif
-	&class_attr_wireless_chip_fw.attr,
-	&class_attr_wls_bin.attr,
-	&class_attr_rx_vout.attr,
-	&class_attr_rx_vrect.attr,
-	&class_attr_rx_iout.attr,
-	&class_attr_tx_adapter.attr,
-	&class_attr_op_mode.attr,
-	&class_attr_wls_die_temp.attr,
-	&class_attr_wlscharge_control_limit.attr,
-	&class_attr_wls_thermal_remove.attr,
-	&class_attr_wls_debug.attr,
-	&class_attr_wls_fw_state.attr,
-	&class_attr_wls_car_adapter.attr,
-	&class_attr_wls_tx_speed.attr,
-	&class_attr_wls_fc_flag.attr,
-#endif
 	&class_attr_fg1_qmax.attr,
 	&class_attr_fg1_rm.attr,
 	&class_attr_fg1_fcc.attr,
@@ -5278,6 +5245,48 @@ const struct attribute_group xiaomi_battery_class_group = {
 	.attrs = xiaomi_battery_class_attrs,
 };
 
+static struct attribute *xiaomi_wls_battery_class_attrs[] = {
+#ifndef CONFIG_MI_WLS_REVERSE_CHG_ONLY
+	&class_attr_wireless_type.attr,
+#endif
+#if defined(CONFIG_MI_WIRELESS)
+	&class_attr_tx_mac.attr,
+	&class_attr_pen_mac.attr,
+	&class_attr_tx_iout.attr,
+	&class_attr_tx_vout.attr,
+	&class_attr_pen_soc.attr,
+	&class_attr_pen_hall3.attr,
+	&class_attr_pen_hall4.attr,
+	&class_attr_rx_cr.attr,
+	&class_attr_rx_cep.attr,
+	&class_attr_bt_state.attr,
+#if !defined(CONFIG_WIRELESS_REVERSE_CLOSE)
+	&class_attr_reverse_chg_mode.attr,
+	&class_attr_reverse_chg_state.attr,
+#endif
+	&class_attr_wireless_chip_fw.attr,
+	&class_attr_wls_bin.attr,
+	&class_attr_rx_vout.attr,
+	&class_attr_rx_vrect.attr,
+	&class_attr_rx_iout.attr,
+	&class_attr_tx_adapter.attr,
+	&class_attr_op_mode.attr,
+	&class_attr_wls_die_temp.attr,
+	&class_attr_wlscharge_control_limit.attr,
+	&class_attr_wls_thermal_remove.attr,
+	&class_attr_wls_debug.attr,
+	&class_attr_wls_fw_state.attr,
+	&class_attr_wls_car_adapter.attr,
+	&class_attr_wls_tx_speed.attr,
+	&class_attr_wls_fc_flag.attr,
+#endif
+	NULL,
+};
+
+const struct attribute_group xiaomi_wls_battery_class_group = {
+	.attrs = xiaomi_wls_battery_class_attrs,
+};
+
 void generate_xm_charge_uvent(struct work_struct *work)
 {
 	struct battery_chg_dev *bcdev = container_of(work, struct battery_chg_dev, xm_prop_change_work.work);
@@ -5285,6 +5294,9 @@ void generate_xm_charge_uvent(struct work_struct *work)
 	int prop_id, rc;
 
 	kobject_uevent_env(&bcdev->dev->kobj, KOBJ_CHANGE, NULL);
+
+	if (bcdev->wls_not_supported)
+		return;
 
 	prop_id = get_property_id(pst, POWER_SUPPLY_PROP_PRESENT);
 	if (prop_id < 0)
@@ -5412,6 +5424,7 @@ static int add_xiaomi_uevent(struct device *dev, struct kobj_uevent_env *env)
 		return 0;
 
 #if defined(CONFIG_MI_WIRELESS)
+	if (!bcdev->wls_not_supported) {
 #if !defined(CONFIG_WIRELESS_REVERSE_CLOSE)
 	reverse_chg_state_show( &(bcdev->battery_class), NULL, prop_buf);
 	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_REVERSE_CHG_STATE=%s", prop_buf);
@@ -5473,6 +5486,7 @@ static int add_xiaomi_uevent(struct device *dev, struct kobj_uevent_env *env)
 	tx_adapter_show( &(bcdev->battery_class), NULL, prop_buf);
 	snprintf(uevent_string, MAX_UEVENT_LENGTH, "POWER_SUPPLY_TX_ADAPTER=%s", prop_buf);
 	add_uevent_var(env, uevent_string);
+	}
 #endif
 
 	soc_decimal_show( &(bcdev->battery_class), NULL, prop_buf);

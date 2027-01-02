@@ -813,13 +813,16 @@ static void battery_chg_check_status_work(struct work_struct *work)
 		return;
 	}
 
-	rc = read_property_id(bcdev, wireless_pst, WLS_ONLINE);
-	if (rc < 0) {
-		pr_debug("Failed to read WLS_ONLINE, rc=%d\n", rc);
-		return;
+	if (!bcdev->wls_not_supported) {
+		rc = read_property_id(bcdev, wireless_pst, WLS_ONLINE);
+		if (rc < 0) {
+			pr_debug("Failed to read WLS_ONLINE, rc=%d\n", rc);
+			return;
+		}
 	}
 
-	if (usb_pst->prop[USB_ONLINE] == 0 && wireless_pst->prop[WLS_ONLINE] == 0) {
+	if (usb_pst->prop[USB_ONLINE] == 0 &&
+	    (bcdev->wls_not_supported || wireless_pst->prop[WLS_ONLINE] == 0)) {
 		pr_debug("usb and wireless is not online\n");
 		return;
 	}
@@ -1031,6 +1034,9 @@ int wls_psy_get_prop(struct power_supply *psy,
 	int prop_id, rc;
 
 	pval->intval = -ENODATA;
+
+	if (bcdev->wls_not_supported)
+		return -ENODEV;
 
 	if (prop == POWER_SUPPLY_PROP_PRESENT) {
 		pval->intval = bcdev->boost_mode;
@@ -2378,13 +2384,7 @@ static struct attribute *battery_class_attrs[] = {
 	&class_attr_flash_active.attr,
 	&class_attr_moisture_detection_status.attr,
 	&class_attr_moisture_detection_en.attr,
-	&class_attr_wireless_boost_en.attr,
 	&class_attr_fake_soc.attr,
-	&class_attr_wireless_fw_update.attr,
-	&class_attr_wireless_fw_force_update.attr,
-	&class_attr_wireless_fw_version.attr,
-	&class_attr_wireless_fw_crc.attr,
-	&class_attr_wireless_fw_update_time_ms.attr,
 	&class_attr_ship_mode_en.attr,
 	&class_attr_restrict_chg.attr,
 	&class_attr_restrict_cur.attr,
@@ -2400,9 +2400,32 @@ static const struct attribute_group battery_class_group = {
 	.attrs = battery_class_attrs,
 };
 
+static struct attribute *battery_wls_class_attrs[] = {
+	&class_attr_wireless_boost_en.attr,
+	&class_attr_wireless_fw_update.attr,
+	&class_attr_wireless_fw_force_update.attr,
+	&class_attr_wireless_fw_version.attr,
+	&class_attr_wireless_fw_crc.attr,
+	&class_attr_wireless_fw_update_time_ms.attr,
+	NULL,
+};
+
+static const struct attribute_group battery_wls_class_group = {
+	.attrs = battery_wls_class_attrs,
+};
+
 extern const struct attribute_group xiaomi_battery_class_group;
+extern const struct attribute_group xiaomi_wls_battery_class_group;
 
 static const struct attribute_group *battery_class_groups[] = {
+	&battery_class_group,
+	&battery_wls_class_group,
+	&xiaomi_battery_class_group,
+	&xiaomi_wls_battery_class_group,
+	NULL,
+};
+
+static const struct attribute_group *battery_class_groups_nowls[] = {
 	&battery_class_group,
 	&xiaomi_battery_class_group,
 	NULL,
@@ -2434,6 +2457,9 @@ static int battery_chg_parse_dt(struct battery_chg_dev *bcdev)
 	struct device_node *node = bcdev->dev->of_node;
 	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_BATTERY];
 	int rc, len;
+
+	bcdev->wls_not_supported = of_property_read_bool(node,
+						"qcom,wireless-not-supported");
 
 	of_property_read_string(node, "qcom,wireless-fw-name",
 				&bcdev->wls_fw_name);
@@ -3010,7 +3036,8 @@ static int battery_chg_probe(struct platform_device *pdev)
 		goto error;
 
 	bcdev->battery_class.name = "qcom-battery";
-	bcdev->battery_class.class_groups = battery_class_groups;
+	bcdev->battery_class.class_groups = bcdev->wls_not_supported ?
+		battery_class_groups_nowls : battery_class_groups;
 
 	rc = class_register(&bcdev->battery_class);
 	if (rc < 0) {
