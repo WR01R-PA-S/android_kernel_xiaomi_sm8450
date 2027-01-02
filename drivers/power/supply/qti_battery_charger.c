@@ -2733,7 +2733,7 @@ static void screen_state_for_charge_callback(enum panel_event_notifier_tag notif
 			default:
 				return;
 		}
-		printk(KERN_ERR "%s, primary blank_state = %d\n", __func__, blank_state);
+		pr_debug("%s, primary blank_state = %d\n", __func__, blank_state);
 		if (write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_XM],
 		    XM_PROP_BLANK_STATUS, blank_state))
 			pr_err("blank state notify fail");
@@ -2753,7 +2753,7 @@ static void screen_state_for_charge_callback(enum panel_event_notifier_tag notif
 			default:
 				return;
 		}
-		printk(KERN_ERR "%s, second blank_state = %d\n", __func__, sec_blank_state);
+		pr_debug("%s, second blank_state = %d\n", __func__, sec_blank_state);
 		if (!bcdev->support_soc_update || bcdev->support_screen_update)
 			schedule_work(&bcdev->notify_blankstate_work);
 	}
@@ -2767,12 +2767,14 @@ static void notify_blankstate_changed_work(struct work_struct *work)
 	int rc;
 	int state;
 	state = blank_state & sec_blank_state;
-	printk(KERN_ERR "%s:write BLANK_STATE = %d,blank_state =%d,sec_blank_state =%d\n", __func__,state,blank_state,sec_blank_state);
+	pr_debug("%s: write BLANK_STATE = %d, blank_state = %d, sec_blank_state = %d\n",
+		 __func__, state, blank_state, sec_blank_state);
 	rc = write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_XM],
 				XM_PROP_FB_BLANK_STATE, state);
-	if(rc < 0)
-		printk(KERN_ERR "%s:write BLANK_STATE failed\n", __func__);
-	printk(KERN_ERR "%s:write BLANK_STATE sucdess\n", __func__);
+	if (rc < 0)
+		pr_err("%s: write BLANK_STATE failed\n", __func__);
+	else
+		pr_debug("%s: write BLANK_STATE success\n", __func__);
 
 }
 static void qti_battery_register_panel_notifier_work(struct work_struct *work)
