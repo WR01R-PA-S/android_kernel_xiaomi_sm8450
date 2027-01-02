@@ -268,6 +268,21 @@ static long xiaomi_touch_dev_ioctl(struct file *file, unsigned int cmd,
 		goto exit;
 	}
 
+	if (user_cmd != SET_CUR_VALUE && user_cmd != SET_LONG_VALUE &&
+	    user_cmd != RESET_MODE) {
+		goto exit;
+	}
+
+	spin_lock(&touch_pdata->param_lock);
+	if ((touch_pdata->param_head == touch_pdata->param_tail) &&
+	    (touch_pdata->param_flag == 1)) {
+		spin_unlock(&touch_pdata->param_lock);
+		pr_err("[MITouch-ERR][%s:%d] %s param buffer is full!\n\n",
+		       __func__, __LINE__, __func__);
+		mutex_unlock(&dev->mutex);
+		return -ENFILE;
+	}
+
 	if (user_cmd == SET_CUR_VALUE) {
 		touch_data->thp_cmd_buf[0] = user_cmd;
 		touch_data->thp_cmd_buf[1] = buf[0];
@@ -282,31 +297,13 @@ static long xiaomi_touch_dev_ioctl(struct file *file, unsigned int cmd,
 		memcpy(&(touch_data->thp_cmd_buf[4]), &buf[3],
 		       sizeof(int) * buf[2]);
 		touch_data->thp_cmd_size = 4 + buf[2];
-	} else if (user_cmd == RESET_MODE) {
+	} else {
 		touch_data->thp_cmd_buf[0] = user_cmd;
 		touch_data->thp_cmd_buf[1] = buf[0];
 		touch_data->thp_cmd_buf[2] = buf[1];
 		touch_data->thp_cmd_size = 3;
-	} else {
-		goto exit;
 	}
 
-	touch_data->touch_event_status = 1;
-	touch_data->touch_event_ready_status = 1;
-	touch_data->thp_cmd_ready_size = touch_data->thp_cmd_size;
-
-	memcpy(touch_data->thp_cmd_ready_buf, touch_data->thp_cmd_buf,
-	       touch_data->thp_cmd_size * sizeof(int));
-	sysfs_notify(&xiaomi_touch_device->dev->kobj, NULL,
-		     "touch_thp_cmd_ready");
-	if ((touch_pdata->param_head == touch_pdata->param_tail) &&
-	    (touch_pdata->param_flag == 1)) {
-		pr_err("[MITouch-ERR][%s:%d] %s param buffer is full!\n\n",
-		       __func__, __LINE__, __func__);
-		mutex_unlock(&dev->mutex);
-		return -ENFILE;
-	}
-	spin_lock(&touch_pdata->param_lock);
 	BUG_ON(touch_pdata->param_tail >= PARAM_BUF_NUM);
 	touch_pdata->touch_cmd_data[touch_pdata->param_tail]->thp_cmd_size =
 		touch_data->thp_cmd_size;
@@ -319,6 +316,15 @@ static long xiaomi_touch_dev_ioctl(struct file *file, unsigned int cmd,
 	if (touch_pdata->param_tail == touch_pdata->param_head)
 		touch_pdata->param_flag = 1;
 	spin_unlock(&touch_pdata->param_lock);
+
+	touch_data->touch_event_status = 1;
+	touch_data->touch_event_ready_status = 1;
+	touch_data->thp_cmd_ready_size = touch_data->thp_cmd_size;
+
+	memcpy(touch_data->thp_cmd_ready_buf, touch_data->thp_cmd_buf,
+	       touch_data->thp_cmd_size * sizeof(int));
+	sysfs_notify(&xiaomi_touch_device->dev->kobj, NULL,
+		     "touch_thp_cmd_ready");
 	sysfs_notify(&xiaomi_touch_device->dev->kobj, NULL, "touch_thp_cmd");
 exit:
 	if (ret >= 0)
