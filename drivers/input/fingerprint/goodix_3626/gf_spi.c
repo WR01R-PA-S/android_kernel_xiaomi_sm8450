@@ -24,6 +24,7 @@
 #include <linux/list.h>
 #include <linux/errno.h>
 #include <linux/mutex.h>
+#include <linux/spinlock.h>
 #include <linux/slab.h>
 #include <linux/compat.h>
 #include <linux/delay.h>
@@ -171,9 +172,50 @@ static int SPIDEV_MAJOR;
 static DECLARE_BITMAP(minors, N_SPI_MINORS);
 static LIST_HEAD(device_list);
 static DEFINE_MUTEX(device_list_lock);
+static DEFINE_MUTEX(gf_hw_lock);
+static DEFINE_SPINLOCK(gf_irq_lock);
 static struct wakeup_source *fp_wakelock = NULL;
 static struct gf_dev gf;
+static unsigned long last_irq_jiffies;
+static unsigned long last_storm_jiffies;
+static unsigned int storm_count;
+static unsigned int reset_count;
+static bool storm_irq_masked;
 static void goodix_register_panel_notifier_work(struct work_struct *work);
+
+static void gf_reset_storm_state(void)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&gf_irq_lock, flags);
+	storm_irq_masked = false;
+	storm_count = 0;
+	reset_count = 0;
+	last_irq_jiffies = 0;
+	last_storm_jiffies = 0;
+	spin_unlock_irqrestore(&gf_irq_lock, flags);
+}
+
+static void gf_unmask_storm_irq(struct gf_dev *gf_dev)
+{
+	unsigned long flags;
+	bool was_masked;
+
+	spin_lock_irqsave(&gf_irq_lock, flags);
+	was_masked = storm_irq_masked;
+	storm_irq_masked = false;
+	storm_count = 0;
+	reset_count = 0;
+	last_irq_jiffies = 0;
+	last_storm_jiffies = 0;
+	spin_unlock_irqrestore(&gf_irq_lock, flags);
+
+	if (was_masked) {
+		pr_info("goodix_3626: unmasking storm-suppressed IRQ\n");
+		enable_irq_wake(gf_dev->irq);
+		enable_irq(gf_dev->irq);
+	}
+}
 
 struct gf_key_map maps[] = {
 	{ EV_KEY, GF_KEY_INPUT_HOME },
@@ -525,12 +567,17 @@ static long gf_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 
 	case GF_IOC_ENABLE_IRQ:
 		pr_debug("%s GF_IOC_ENABLE_IRQ\n", __func__);
+		gf_unmask_storm_irq(gf_dev);
 		gf_enable_irq(gf_dev);
 		break;
 
 	case GF_IOC_RESET:
 		pr_debug("%s GF_IOC_RESET.\n", __func__);
-		gf_hw_reset(gf_dev, 3);
+		gf_unmask_storm_irq(gf_dev);
+		mutex_lock(&gf_hw_lock);
+		if (gf_dev->device_available)
+			gf_hw_reset(gf_dev, 3);
+		mutex_unlock(&gf_hw_lock);
 		break;
 
 	case GF_IOC_INPUT_KEY_EVENT:
@@ -576,6 +623,7 @@ static long gf_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	case GF_IOC_ENABLE_POWER:
 		pr_debug("%s GF_IOC_ENABLE_POWER\n", __func__);
 
+		mutex_lock(&gf_hw_lock);
 		if (gf_dev->device_available == 1) {
 			pr_debug("Sensor has already powered-on.\n");
 		} else {
@@ -589,11 +637,13 @@ static long gf_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		}
 
 		gf_dev->device_available = 1;
+		mutex_unlock(&gf_hw_lock);
 		break;
 
 	case GF_IOC_DISABLE_POWER:
 		pr_debug("%s GF_IOC_DISABLE_POWER\n", __func__);
 
+		mutex_lock(&gf_hw_lock);
 		if (gf_dev->device_available == 0) {
 			pr_debug("Sensor has already powered-off.\n");
 		} else {
@@ -603,6 +653,7 @@ static long gf_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		}
 
 		gf_dev->device_available = 0;
+		mutex_unlock(&gf_hw_lock);
 		break;
 
 	case GF_IOC_ENTER_SLEEP_MODE:
@@ -658,17 +709,20 @@ static long gf_compat_ioctl(struct file *filp, unsigned int cmd,
 static irqreturn_t gf_irq(int irq, void *handle)
 {
 	struct gf_dev *gf_dev = &gf;
-	static unsigned long last_irq_jiffies;
-	static unsigned long reset_window_jiffies;
-	static unsigned int storm_count;
-	static unsigned int reset_count;
 	unsigned long now = jiffies;
+	unsigned long flags;
+	bool storm_triggered = false;
+	bool do_reset = false;
+	bool do_mask = false;
+	bool suppress_wakelock = false;
+	unsigned int cur_reset = 0;
 #if defined(GF_NETLINK_ENABLE)
 	char temp[4] = { 0x0 };
 	//uint32_t key_input = 0;
 	temp[0] = GF_NET_EVENT_IRQ;
 	pr_debug("%s enter\n", __func__);
 
+	spin_lock_irqsave(&gf_irq_lock, flags);
 	if (last_irq_jiffies &&
 	    time_before(now, last_irq_jiffies + msecs_to_jiffies(GF_IRQ_STORM_WINDOW_MS))) {
 		storm_count++;
@@ -678,26 +732,52 @@ static irqreturn_t gf_irq(int irq, void *handle)
 	last_irq_jiffies = now;
 
 	if (storm_count >= GF_IRQ_STORM_THRESHOLD) {
+		storm_triggered = true;
 		storm_count = 0;
-		if (!reset_window_jiffies ||
-		    time_after(now, reset_window_jiffies +
+		if (last_storm_jiffies &&
+		    time_after(now, last_storm_jiffies +
 			       msecs_to_jiffies(GF_IRQ_STORM_RESET_WINDOW_MS))) {
-			reset_window_jiffies = now;
 			reset_count = 0;
 		}
+		last_storm_jiffies = now;
 		if (reset_count < GF_IRQ_STORM_MAX_RESETS) {
 			reset_count++;
-			pr_warn_ratelimited("goodix_3626: IRQ storm detected (%u/%u), resetting sensor\n",
-					    reset_count, GF_IRQ_STORM_MAX_RESETS);
-			gf_hw_reset(gf_dev, 3);
+			cur_reset = reset_count;
+			do_reset = true;
+		} else if (gf_dev->fb_black) {
+			if (!storm_irq_masked) {
+				storm_irq_masked = true;
+				do_mask = true;
+			}
+		} else {
+			suppress_wakelock = true;
+		}
+	}
+	spin_unlock_irqrestore(&gf_irq_lock, flags);
+
+	if (storm_triggered) {
+		if (do_reset) {
+			mutex_lock(&gf_hw_lock);
+			if (gf_dev->device_available) {
+				pr_warn_ratelimited("goodix_3626: IRQ storm detected (%u/%u), resetting sensor\n",
+						    cur_reset, GF_IRQ_STORM_MAX_RESETS);
+				gf_hw_reset(gf_dev, 3);
+			}
+			mutex_unlock(&gf_hw_lock);
 			return IRQ_HANDLED;
 		}
-		pr_warn_ratelimited("goodix_3626: persistent IRQ storm, suppressing wakelock\n");
+		if (do_mask) {
+			pr_warn_ratelimited("goodix_3626: persistent screen-off IRQ storm, masking IRQ until screen on\n");
+			disable_irq_wake(gf_dev->irq);
+			disable_irq_nosync(gf_dev->irq);
+			return IRQ_HANDLED;
+		}
 		if (gf_dev->fb_black)
 			return IRQ_HANDLED;
+		pr_warn_ratelimited("goodix_3626: persistent IRQ storm, suppressing wakelock\n");
 	}
 
-	if (fp_wakelock != NULL)
+	if (fp_wakelock != NULL && !suppress_wakelock)
 		__pm_wakeup_event(fp_wakelock, WAKELOCK_HOLD_TIME);
 	sendnlmsg(temp);
 
@@ -802,6 +882,7 @@ static int gf_open(struct inode *inode, struct file *filp)
 		}
 
 		gpio_direction_input(gf_dev->irq_gpio);
+		gf_reset_storm_state();
 		rc = request_threaded_irq(gf_dev->irq, NULL, gf_irq,
 					  IRQF_TRIGGER_RISING | IRQF_ONESHOT,
 					  "gf", gf_dev);
@@ -877,6 +958,7 @@ static int gf_release(struct inode *inode, struct file *filp)
 	if (!gf_dev->users) {
 		pr_debug("disble_irq. irq = %d\n", gf_dev->irq);
 		gf_disable_irq(gf_dev);
+		gf_unmask_storm_irq(gf_dev);
 		/*power off the sensor*/
 		gf_dev->device_available = 0;
 		free_irq(gf_dev->irq, gf_dev);
@@ -972,6 +1054,7 @@ static void goodix_screen_state_for_fingerprint_callback(
 			pr_info("%s:DRM_PANEL_EVENT_UNBLANK\n", __func__);
 			if (gf_dev->device_available == 1) {
 				gf_dev->fb_black = 0;
+				gf_unmask_storm_irq(gf_dev);
 #if defined(GF_NETLINK_ENABLE)
 				temp[0] = GF_NET_EVENT_FB_UNBLACK;
 				sendnlmsg(temp);
